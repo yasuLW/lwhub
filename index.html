@@ -206,6 +206,7 @@
         <!-- Filter Pill Group -->
         <div class="flex items-center gap-1.5 bg-black/60 p-1 rounded-2xl border border-white/10 shrink-0 text-xs">
           <button onclick="setTimeRange('today')" id="filter-today" class="btn-pill px-3 py-1.5 rounded-xl font-bold text-zinc-300">Hoy</button>
+          <button onclick="setTimeRange('24h')" id="filter-24h" class="btn-pill px-3 py-1.5 rounded-xl font-bold text-zinc-300">24h</button>
           <button onclick="setTimeRange('7d')" id="filter-7d" class="btn-pill active px-3 py-1.5 rounded-xl font-bold">7 Días</button>
           <button onclick="setTimeRange('30d')" id="filter-30d" class="btn-pill px-3 py-1.5 rounded-xl font-bold text-zinc-300">30 Días</button>
           <button onclick="setTimeRange('all')" id="filter-all" class="btn-pill px-3 py-1.5 rounded-xl font-bold text-zinc-300">Todo</button>
@@ -494,7 +495,7 @@
     function setTimeRange(range) {
       currentRange = range;
       try { localStorage.setItem('lw_selected_range', range); } catch(e) {}
-      ['today', '7d', '30d', 'all'].forEach(r => {
+      ['today', '24h', '7d', '30d', 'all'].forEach(r => {
         const b = document.getElementById('filter-' + r);
         if (b) {
           if (r === range) b.classList.add('active', 'text-white');
@@ -554,9 +555,9 @@
       // Restore saved time range if any
       try {
         const savedRange = localStorage.getItem('lw_selected_range');
-        if (savedRange && ['today', '7d', '30d', 'all'].includes(savedRange)) {
+        if (savedRange && ['today', '24h', '7d', '30d', 'all'].includes(savedRange)) {
           currentRange = savedRange;
-          ['today', '7d', '30d', 'all'].forEach(r => {
+          ['today', '24h', '7d', '30d', 'all'].forEach(r => {
             const b = document.getElementById('filter-' + r);
             if (b) {
               if (r === savedRange) b.classList.add('active', 'text-white');
@@ -649,6 +650,9 @@
       if (currentRange === 'today') {
         const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
         filtered = allEvents.filter(e => new Date(e.created_at).getTime() >= startOfDay);
+      } else if (currentRange === '24h') {
+        const last24h = now.getTime() - (24 * 60 * 60 * 1000);
+        filtered = allEvents.filter(e => new Date(e.created_at).getTime() >= last24h);
       } else if (currentRange === '7d') {
         const sevenDaysAgo = now.getTime() - (7 * 24 * 60 * 60 * 1000);
         filtered = allEvents.filter(e => new Date(e.created_at).getTime() >= sevenDaysAgo);
@@ -813,19 +817,37 @@
     }
 
     function renderRealChart(events) {
-      const numDays = 7;
       const now = new Date();
       const dayCounts = [];
       const dayLabels = [];
+      let numPoints = 7;
 
-      for (let i = numDays - 1; i >= 0; i--) {
-        const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
-        const dayStr = d.toISOString().split('T')[0];
-        const dayName = d.toLocaleDateString('es-ES', { weekday: 'short' }).toUpperCase();
-        dayLabels.push(dayName);
+      if (currentRange === '24h') {
+        numPoints = 6;
+        const bucketMs = 4 * 60 * 60 * 1000;
+        const nowMs = now.getTime();
+        for (let i = numPoints - 1; i >= 0; i--) {
+          const endMs = nowMs - (i * bucketMs);
+          const startMs = endMs - bucketMs;
+          const labelDate = new Date(endMs);
+          dayLabels.push(labelDate.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }));
+          const count = events.filter(e => {
+            if (!e.created_at) return false;
+            const t = new Date(e.created_at).getTime();
+            return t >= startMs && t < endMs + (i === 0 ? 1000 : 0);
+          }).length;
+          dayCounts.push(count);
+        }
+      } else {
+        for (let i = numPoints - 1; i >= 0; i--) {
+          const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+          const dayStr = d.toISOString().split('T')[0];
+          const dayName = d.toLocaleDateString('es-ES', { weekday: 'short' }).toUpperCase();
+          dayLabels.push(dayName);
 
-        const count = events.filter(e => e.created_at && e.created_at.startsWith(dayStr)).length;
-        dayCounts.push(count);
+          const count = events.filter(e => e.created_at && e.created_at.startsWith(dayStr)).length;
+          dayCounts.push(count);
+        }
       }
 
       // Populate day axis labels
@@ -834,7 +856,7 @@
 
       const width = 500;
       const height = 180;
-      const step = width / (numDays - 1);
+      const step = width / (numPoints - 1);
       const maxVal = Math.max(...dayCounts, 5); // At least 5 for scale
 
       let dLine = `M0,${height - (dayCounts[0] / maxVal) * (height - 30) - 10}`;
