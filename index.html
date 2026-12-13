@@ -287,7 +287,7 @@
           </div>
 
           <!-- SVG Dynamic Line Chart -->
-          <div class="relative w-full h-48 sm:h-56 flex items-end">
+          <div id="chart-container" class="relative w-full h-48 sm:h-56 flex items-end cursor-crosshair select-none touch-none">
             <svg id="timeline-chart" class="w-full h-full overflow-visible" viewBox="0 0 500 180" preserveAspectRatio="none">
               <defs>
                 <linearGradient id="chartGradient" x1="0" y1="0" x2="0" y2="1">
@@ -298,6 +298,14 @@
               <path id="chart-area" d="M0,175 L500,175 Z" fill="url(#chartGradient)"></path>
               <path id="chart-line" d="M0,175 L500,175" fill="none" stroke="#ff3afc" stroke-width="3" stroke-linecap="round"></path>
             </svg>
+            <!-- Spotify for Artists style interactive hover crosshair, dot & tooltip -->
+            <div id="chart-crosshair" class="hidden pointer-events-none absolute top-0 bottom-0 w-px bg-[#ff3afc]/55" style="left:0%;"></div>
+            <div id="chart-dot" class="hidden pointer-events-none absolute w-3.5 h-3.5 rounded-full bg-[#ff3afc] border-2 border-white shadow-[0_0_14px_#ff3afc]" style="left:0%; top:0%; transform:translate(-50%,-50%);"></div>
+            <div id="chart-tooltip" class="hidden pointer-events-none absolute z-20 px-3 py-2 rounded-xl bg-[#120418]/95 border border-[#ff3afc]/55 shadow-[0_8px_28px_rgba(0,0,0,0.85)] backdrop-blur-md whitespace-nowrap" style="left:0%; top:0%;">
+              <div id="chart-tt-date" class="text-[10px] font-bold uppercase tracking-wider text-zinc-400"></div>
+              <div id="chart-tt-clicks" class="text-sm font-black text-[#ff3afc] leading-tight mt-0.5"></div>
+              <div id="chart-tt-views" class="text-[10px] font-semibold text-zinc-300 mt-0.5"></div>
+            </div>
           </div>
 
           <!-- Chart Days Axis -->
@@ -818,8 +826,10 @@
 
     function renderRealChart(events) {
       const now = new Date();
-      const dayCounts = [];
+      const clickCounts = [];
+      const viewCounts = [];
       const dayLabels = [];
+      const fullLabels = [];
       let numPoints = 7;
 
       if (currentRange === '24h') {
@@ -829,24 +839,30 @@
         for (let i = numPoints - 1; i >= 0; i--) {
           const endMs = nowMs - (i * bucketMs);
           const startMs = endMs - bucketMs;
-          const labelDate = new Date(endMs);
-          dayLabels.push(labelDate.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }));
-          const count = events.filter(e => {
+          const startStr = new Date(startMs).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+          const endStr = new Date(endMs).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+          dayLabels.push(endStr);
+          fullLabels.push(`${startStr} – ${endStr}`);
+          const inBucket = events.filter(e => {
             if (!e.created_at) return false;
             const t = new Date(e.created_at).getTime();
             return t >= startMs && t < endMs + (i === 0 ? 1000 : 0);
-          }).length;
-          dayCounts.push(count);
+          });
+          clickCounts.push(inBucket.filter(e => e.event_type === 'click').length);
+          viewCounts.push(inBucket.filter(e => e.event_type === 'view').length);
         }
       } else {
         for (let i = numPoints - 1; i >= 0; i--) {
           const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
           const dayStr = d.toISOString().split('T')[0];
           const dayName = d.toLocaleDateString('es-ES', { weekday: 'short' }).toUpperCase();
+          const fullDate = d.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' }).toUpperCase();
           dayLabels.push(dayName);
+          fullLabels.push(fullDate);
 
-          const count = events.filter(e => e.created_at && e.created_at.startsWith(dayStr)).length;
-          dayCounts.push(count);
+          const inDay = events.filter(e => e.created_at && e.created_at.startsWith(dayStr));
+          clickCounts.push(inDay.filter(e => e.event_type === 'click').length);
+          viewCounts.push(inDay.filter(e => e.event_type === 'view').length);
         }
       }
 
@@ -857,23 +873,87 @@
       const width = 500;
       const height = 180;
       const step = width / (numPoints - 1);
-      const maxVal = Math.max(...dayCounts, 5); // At least 5 for scale
+      const maxVal = Math.max(...clickCounts, 5); // At least 5 for scale
 
-      let dLine = `M0,${height - (dayCounts[0] / maxVal) * (height - 30) - 10}`;
-      let dArea = `M0,${height} L0,${height - (dayCounts[0] / maxVal) * (height - 30) - 10}`;
-
-      dayCounts.forEach((val, i) => {
-        if (i === 0) return;
+      const pts = clickCounts.map((val, i) => {
         const x = i * step;
         const y = height - (val / maxVal) * (height - 30) - 10;
-        dLine += ` L${x},${y}`;
-        dArea += ` L${x},${y}`;
+        return {
+          x,
+          y,
+          xPct: (x / width) * 100,
+          yPct: (y / height) * 100,
+          fullLabel: fullLabels[i],
+          clicks: val,
+          views: viewCounts[i]
+        };
       });
 
+      let dLine = `M${pts[0].x},${pts[0].y}`;
+      let dArea = `M0,${height} L${pts[0].x},${pts[0].y}`;
+      for (let i = 1; i < pts.length; i++) {
+        dLine += ` L${pts[i].x},${pts[i].y}`;
+        dArea += ` L${pts[i].x},${pts[i].y}`;
+      }
       dArea += ` L${width},${height} Z`;
 
       document.getElementById('chart-line').setAttribute('d', dLine);
       document.getElementById('chart-area').setAttribute('d', dArea);
+
+      window._lwChartPoints = pts;
+      bindChartHover();
+    }
+
+    function bindChartHover() {
+      const container = document.getElementById('chart-container');
+      if (!container || container.dataset.hoverBound) return;
+      container.dataset.hoverBound = '1';
+
+      const crosshair = document.getElementById('chart-crosshair');
+      const dot = document.getElementById('chart-dot');
+      const tooltip = document.getElementById('chart-tooltip');
+      const ttDate = document.getElementById('chart-tt-date');
+      const ttClicks = document.getElementById('chart-tt-clicks');
+      const ttViews = document.getElementById('chart-tt-views');
+
+      function showAtClientX(clientX) {
+        const pts = window._lwChartPoints;
+        if (!pts || pts.length === 0) return;
+        const rect = container.getBoundingClientRect();
+        const rel = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+        const idx = Math.round(rel * (pts.length - 1));
+        const pt = pts[idx];
+
+        crosshair.style.left = pt.xPct + '%';
+        dot.style.left = pt.xPct + '%';
+        dot.style.top = pt.yPct + '%';
+
+        ttDate.textContent = pt.fullLabel;
+        ttClicks.textContent = `${pt.clicks} ${pt.clicks === 1 ? 'clic' : 'clics'}`;
+        ttViews.textContent = `${pt.views} ${pt.views === 1 ? 'visita' : 'visitas'}`;
+
+        crosshair.classList.remove('hidden');
+        dot.classList.remove('hidden');
+        tooltip.classList.remove('hidden');
+
+        // Position tooltip smartly so it stays inside the card
+        const placeLeft = pt.xPct > 65;
+        tooltip.style.left = pt.xPct + '%';
+        tooltip.style.top = Math.max(8, pt.yPct - 10) + '%';
+        tooltip.style.transform = placeLeft ? 'translate(calc(-100% - 12px), -50%)' : 'translate(12px, -50%)';
+      }
+
+      function hide() {
+        crosshair.classList.add('hidden');
+        dot.classList.add('hidden');
+        tooltip.classList.add('hidden');
+      }
+
+      container.addEventListener('mousemove', e => showAtClientX(e.clientX));
+      container.addEventListener('mouseleave', hide);
+      container.addEventListener('touchstart', e => { if (e.touches[0]) showAtClientX(e.touches[0].clientX); }, { passive: true });
+      container.addEventListener('touchmove', e => { if (e.touches[0]) showAtClientX(e.touches[0].clientX); }, { passive: true });
+      container.addEventListener('touchend', hide);
     }
 
     // Manual Simulation / Testing helpers
